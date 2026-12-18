@@ -14,7 +14,19 @@ sentiment/analyzer.py
                   '좋지 않은 건 아니다' → (+2) × (-1) × (-1) = +2
                   '감동하지 않을 수 없다' → (+2) × (-1) × (-1) = +2
     6. 강조어   : 2어절 이내 뒤의 감성 단어 점수에 가중치를 곱함  '정말 좋다' → (+2) × 1.5
-    7. 합산     : 모든 감성 단어의 최종 점수를 더함. > 0 긍정, < 0 부정, = 0 중립
+    7. 합산     : 모든 감성 단어의 최종 점수를 더함
+    8. 판정     : 아래 "판정 정책" 참고
+
+판정 정책 (중립과 혼합을 구분)
+------------------------------
+점수 0에는 성격이 다른 두 경우가 섞여 있으므로 따로 표시합니다.
+    중립 : 감성 단어를 하나도 찾지 못함        "책상 위에 연필이 있습니다"   → 판단 근거 없음
+    혼합 : 감성 단어는 있지만 긍정·부정이 상쇄  "음식은 맛있는데 가격이 비싸요" (+2 −2 = 0)
+    긍정 / 부정 : 합계의 부호. 긍정·부정 단어가 함께 있으면 Result.mixed = True로 표시
+                  ("연기는 좋은데 너무 지루하다" → 부정, 혼합 감성 포함)
+혼합은 "판단할 수 없음"이 아니라 "한 점수로 표현할 수 없음"이므로, Aspect 분석
+(sentiment/aspect.py, main.py --aspect)으로 대상별 감성을 보는 것이 적절합니다.
+이진 분류 평가(predict)에서는 중립과 혼합 모두 neutral_as 값(기본 부정)으로 처리합니다.
 
 절 경계('지만', '는데', '하지만', 문장부호)를 넘어서는 부정어·강조어가 적용되지 않습니다.
 
@@ -70,7 +82,14 @@ class Result:
     tokens: list
     items: list
     score: float
-    label: str         # 긍정 / 부정 / 중립
+    label: str         # 긍정 / 부정 / 혼합 / 중립
+    pos: float = 0.0   # 긍정 단어 점수의 합
+    neg: float = 0.0   # 부정 단어 점수의 합 (음수)
+
+    @property
+    def mixed(self):
+        """긍정 단어와 부정 단어가 모두 있는지 (합계와 무관)."""
+        return self.pos > 0 and self.neg < 0
 
 
 def normalize(text):
@@ -196,9 +215,17 @@ class SentimentAnalyzer:
             it.final = it.score * it.sign * it.weight * (CONTRAST_WEIGHT if it.contrast else 1.0)
             total += it.final
 
-        label = "긍정" if total > 0 else "부정" if total < 0 else "중립"
+        total = round(total, 4)
+        pos = round(sum(it.final for it in items if it.final > 0), 4)
+        neg = round(sum(it.final for it in items if it.final < 0), 4)
+        if total > 0:
+            label = "긍정"
+        elif total < 0:
+            label = "부정"
+        else:
+            label = "혼합" if items else "중립"            # 상쇄된 0과 근거 없는 0을 구분
         tokens = [u.text for u in units if u.text and u.kind != "BOUND" or PUNCT.fullmatch(u.text or " ")]
-        return Result(text, tokens, items, round(total, 4), label)
+        return Result(text, tokens, items, total, label, pos, neg)
 
     def predict(self, text, neutral_as=0):
         """이진 분류용: 긍정 1 / 부정 0. 점수 0(중립)은 neutral_as로 처리합니다."""
@@ -216,7 +243,8 @@ def format_trace(res):
     lines = ["=== 감성 분석 과정 ===", f'문장: "{res.text}"', "",
              f"1. 토큰화: [{', '.join(res.tokens)}]"]
     if not res.items:
-        lines += ["2. 감성 단어 탐지: (없음)", "", "계산: 0", f"최종 판정: {res.label}"]
+        lines += ["2. 감성 단어 탐지: (없음)", "", "계산: 0",
+                  f"최종 판정: {res.label} (감성 단어 없음)"]
         return "\n".join(lines)
     lines.append("2. 감성 단어 탐지: " + ", ".join(f"{it.word}({_fmt(it.score)})" for it in res.items))
     neg_lines, int_lines = [], []
@@ -241,5 +269,11 @@ def format_trace(res):
         terms.append(t)
     calc = " + ".join(f"[{t}]" if len(res.items) > 1 else t for t in terms)
     lines.append(f"계산: {calc} = {_fmt(res.score) if res.score else '0'}")
-    lines.append(f"최종 판정: {res.label}")
+    if res.label == "혼합":
+        lines.append(f"최종 판정: 혼합 (긍정 {_fmt(res.pos)}와 부정 {_fmt(res.neg)}가 상쇄"
+                     " → 대상별 감성은 --aspect로 확인)")
+    elif res.mixed:
+        lines.append(f"최종 판정: {res.label} (혼합 감성 포함: 긍정 {_fmt(res.pos)} / 부정 {_fmt(res.neg)})")
+    else:
+        lines.append(f"최종 판정: {res.label}")
     return "\n".join(lines)

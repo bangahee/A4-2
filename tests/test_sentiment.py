@@ -1,5 +1,5 @@
 """
-감성 분석기 단위 테스트입니다. 부정어, 이중부정, 강조어, 절 경계 규칙을 확인합니다.
+감성 분석기 단위 테스트입니다. 부정어, 이중부정, 강조어, 절 경계 규칙과 중립/혼합 판정 정책을 확인합니다.
 실행 방법:  python -m unittest discover tests -v
 (KNU 감성사전이 datasets/ 폴더에 없으면 첫 실행 때 다운로드합니다)
 """
@@ -56,6 +56,29 @@ class TestRules(unittest.TestCase):
         # '않지만'의 부정은 앞 절의 '나쁘'에만 적용되고 뒤 절에는 넘어가지 않음
         r = SentimentAnalyzer(lexicon=LEX).analyze("나쁘진 않지만 지루하다")
         self.assertEqual([(i.word, i.sign) for i in r.items], [("나쁘", -1), ("지루", 1)])
+
+
+class TestLabelPolicy(unittest.TestCase):
+    """점수 0을 '중립'(근거 없음)과 '혼합'(상쇄)으로 구분하는지 확인합니다."""
+
+    def analyze(self, text):
+        return SentimentAnalyzer(lexicon=LEX).analyze(text)
+
+    def test_neutral_has_no_sentiment_words(self):
+        r = self.analyze("책상 위에 연필이 있습니다")
+        self.assertEqual((r.score, r.label, r.items), (0, "중립", []))
+
+    def test_cancelled_scores_are_mixed_not_neutral(self):
+        r = self.analyze("음식은 맛있는데 가격이 비싸요")
+        self.assertEqual((r.score, r.label), (0, "혼합"))
+        self.assertTrue(r.mixed)
+        self.assertEqual((r.pos, r.neg), (2, -2))
+
+    def test_decided_label_keeps_mixed_flag(self):
+        r = self.analyze("연기는 좋은데 스토리가 너무 지루하다")
+        self.assertEqual(r.label, "부정")
+        self.assertTrue(r.mixed)
+        self.assertFalse(self.analyze("정말 좋다").mixed)
 
 
 if __name__ == "__main__":
