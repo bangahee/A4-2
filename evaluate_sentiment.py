@@ -24,7 +24,8 @@ evaluate_sentiment.py
 ----
     정확도 Accuracy = 맞힌 수 / 전체
     F1 (긍정/부정 각각) = 2PR / (P + R),  Macro F1 = 두 클래스 F1의 평균
-    커버리지 = 점수가 0이 아닌(감성 단어를 하나라도 찾은) 문장의 비율
+    커버리지 = 감성 단어를 하나라도 찾은 문장의 비율 (규칙 설정과 무관하게 같음)
+    상쇄     = 감성 단어는 있지만 합계가 0인(혼합) 문장의 비율 (규칙 설정에 따라 달라짐)
 점수가 0인 문장(중립)은 이진 분류를 위해 부정으로 처리합니다. dev 데이터에서
 점수 0인 문장 304개 중 59%가 부정이었기 때문입니다 (dev 정확도: 중립→부정 73.8%, 중립→긍정 68.2%).
 
@@ -80,11 +81,12 @@ def metrics(y_true, y_pred):
 
 
 def run(analyzer, data):
-    scores = [analyzer.analyze(t).score for t, _ in data]
-    preds = [1 if s > 0 else 0 if s < 0 else NEUTRAL_AS for s in scores]
+    results = [analyzer.analyze(t) for t, _ in data]
+    preds = [1 if r.score > 0 else 0 if r.score < 0 else NEUTRAL_AS for r in results]
     m = metrics([y for _, y in data], preds)
-    m["coverage"] = sum(s != 0 for s in scores) / len(scores)
-    return m, preds
+    m["coverage"] = sum(bool(r.items) for r in results) / len(results)
+    m["cancelled"] = sum(r.label == "혼합" for r in results) / len(results)
+    return m, preds, results
 
 
 def load_rule_set():
@@ -134,17 +136,17 @@ def main():
     log(f"NSMC test {len(nsmc)}개 (긍정 {sum(y for _, y in nsmc)}), 규칙 점검용 {len(rule)}개, "
         f"시드 {args.seed}, 점수 0 → {'부정' if NEUTRAL_AS == 0 else '긍정'}")
     log()
-    header = f"{'설정':<26}{'정확도':>8}{'F1(긍정)':>10}{'F1(부정)':>10}{'MacroF1':>9}{'커버리지':>9}"
+    header = f"{'설정':<26}{'정확도':>8}{'F1(긍정)':>10}{'F1(부정)':>10}{'MacroF1':>9}{'커버리지':>9}{'상쇄':>7}"
     nsmc_rows, rule_rows = [], []
     for title, data, rows in [("NSMC test", nsmc, nsmc_rows),
                               ("규칙 점검용 문장", [(t, y) for t, y, _ in rule], rule_rows)]:
         log(f"=== {title} ===")
         log(header)
         for name, kw in SETTINGS:
-            m, _ = run(SentimentAnalyzer(lexicon=lex, **kw), data)
+            m, _, _ = run(SentimentAnalyzer(lexicon=lex, **kw), data)
             rows.append(m)
             log(f"{name:<26}{m['acc']:>9.3f}{m['f1_pos']:>10.3f}{m['f1_neg']:>10.3f}"
-                f"{m['macro_f1']:>9.3f}{m['coverage']:>9.3f}")
+                f"{m['macro_f1']:>9.3f}{m['coverage']:>9.3f}{m['cancelled']:>8.3f}")
         log()
 
     # 규칙별 점검 문장 결과 (최종 분석기)
@@ -156,8 +158,20 @@ def main():
         mark = "O" if pred == y else "X"
         log(f"[{mark}] {rule_name:<16} 점수 {r.score:+6.2f}  정답 {'긍정' if y else '부정'}  \"{text}\"")
 
+    # NSMC 판정 유형별 분포 (중립 / 혼합 / 혼합 감성 포함 / 단일 극성)
+    _, preds, results = run(final, nsmc)
+    log()
+    log("=== NSMC test: 최종 분석기 판정 유형별 분포 ===")
+    groups = [("중립 (감성 단어 없음, 점수 0)", lambda r: not r.items),
+              ("혼합 (긍정·부정 상쇄, 점수 0)", lambda r: r.label == "혼합"),
+              ("긍정/부정 판정 + 혼합 감성 포함", lambda r: r.score != 0 and r.mixed),
+              ("긍정/부정 판정, 한쪽 극성만", lambda r: r.score != 0 and not r.mixed)]
+    for name, cond in groups:
+        idx = [i for i, r in enumerate(results) if cond(r)]
+        acc = sum(preds[i] == nsmc[i][1] for i in idx) / len(idx) if idx else 0.0
+        log(f"{name:<30}{len(idx):>5}개 ({len(idx) / len(nsmc):5.1%})   이진 분류 정확도 {acc:.3f}")
+
     # NSMC 오분류 사례 (최종 분석기): 처음 30개를 분석 과정과 함께 저장
-    _, preds = run(final, nsmc)
     errors = [(t, y) for (t, y), p in zip(nsmc, preds) if p != y]
     log()
     log(f"NSMC 오분류 {len(errors)}건 중 30건의 분석 과정을 {os.path.relpath(ERR_PATH, ROOT)}에 저장")
