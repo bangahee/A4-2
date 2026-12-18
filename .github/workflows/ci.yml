@@ -1,0 +1,49 @@
+# 테스트와 회귀 검사를 자동으로 실행하는 CI입니다.
+# main에 push하거나 pull request를 열 때마다 실행되며, 하나라도 실패하면 PR에 실패로 표시됩니다.
+#   1. 단위 테스트          : 정규식 변형, 정규화, 부정어/이중부정/강조어, 중립/혼합, 마스킹, 회귀 (28개)
+#   2. 회귀 검사            : 기준선(reports/regression_baseline.json) 대비 깨진 사례가 없는지
+#   3. 평가 결과 재현성 검사 : 평가 스크립트를 다시 실행했을 때 커밋된 리포트와 한 글자도 다르지 않은지
+#                             (규칙을 바꾸고 리포트·README 수치를 갱신하지 않으면 실패)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]   # README가 명시한 최소 버전(3.10)과 최신 버전에서 모두 확인
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: 패키지 설치
+        run: pip install -r requirements.txt
+
+      # NSMC 리뷰와 KNU 감성사전은 커밋하지 않으므로 캐시하여 매번 내려받지 않게 함
+      - name: 데이터셋 캐시 (datasets/)
+        uses: actions/cache@v4
+        with:
+          path: datasets
+          key: datasets-nsmc-knu-v1
+
+      - name: 1. 단위 테스트
+        run: python -m unittest discover tests -v
+
+      - name: 2. 회귀 검사
+        run: python check_regression.py
+
+      - name: 3. 평가 결과 재현성 검사
+        run: |
+          python evaluate_extraction.py > /dev/null
+          python evaluate_sentiment.py > /dev/null
+          git diff --exit-code -- reports/extraction_eval_log.txt reports/sentiment_eval_log.txt reports/sentiment_errors.txt
