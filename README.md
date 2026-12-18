@@ -1,5 +1,7 @@
 # 규칙 기반 정보 추출과 감성 분석 (정규표현식 + 감성 사전)
 
+[![CI](https://github.com/bangahee/A4-2/actions/workflows/ci.yml/badge.svg)](https://github.com/bangahee/A4-2/actions/workflows/ci.yml)
+
 고객 문의나 리뷰 같은 비정형 텍스트에서 **이메일·전화번호·날짜·금액·URL**을 정규표현식으로 추출하여 정규화하고, 같은 텍스트의 **감성(긍정/부정)을 감성 사전과 부정어·강조어 규칙**으로 판단하는 규칙 기반(Rule-based) NLP 파이프라인입니다. 앞선 미션(NLP Mission 1)의 TF-IDF가 "데이터에서 패턴을 배우는" 방법이었다면, 이 프로젝트는 "사람이 규칙을 직접 정의하는" 방법이며, 그 장점과 한계를 평가로 직접 확인합니다.
 
 > 핵심 질문: **"규칙으로 언어를 정의할 수 있는가?"**
@@ -20,6 +22,7 @@
 | 규칙 적용 전후 비교 | 부정어/강조어 규칙 전후 | ✅ 6가지 설정 비교. 규칙 점검용 40문장: 0.575 → **0.950** |
 | 오분류 분석 | 10건 이상, 원인 분석 | ✅ 14건, 7가지 원인으로 분류 ([6-2](#6-2-감성-분석-오분류-사례-14건-7가지-원인)) |
 | 회귀 방지 (`check_regression.py`) | 규칙 확장 시 기존 성공 사례 보존, 변경 전후 비교 | ✅ 사례 단위 기준선 비교 + 회귀 단위 테스트, 시험 사례 3개로 절차 시연 ([7장](#규칙-확장-시-회귀-방지-절차-check_regressionpy)) |
+| CI 자동화 (`.github/workflows/ci.yml`) | 테스트·회귀 검사 자동 실행 | ✅ push/PR마다 GitHub Actions가 Python 3.10·3.12에서 단위 테스트 28개, 회귀 검사, 평가 결과 재현성 검사를 실행 ([2장](#ci-자동-검사-github-actions)) |
 | 실행 환경 | `requirements.txt`, Python 3.10 이상 | ✅ |
 | 보너스 1. 개인정보 마스킹 | 주민등록번호, 카드번호, 주소 등 | ✅ 주민번호, 카드번호(Luhn 검사), 전화, 이메일, 도로명 주소 |
 | 보너스 2. 규칙 vs 통계 | TF-IDF와 비교, 데이터 10/100/1,000개 | ✅ 10 / 100 / 1,000 / 10,000개 × 시드 5개 |
@@ -87,6 +90,18 @@ python bonus_rule_vs_tfidf.py                                                   
 | `evaluate_sentiment.py` | `reports/sentiment_eval_log.txt`, `reports/sentiment_errors.txt` (오분류 30건의 분석 과정), `figures/sentiment_ablation.png` |
 | `bonus_rule_vs_tfidf.py` | `reports/bonus_rule_vs_tfidf_log.txt`, `figures/bonus_rule_vs_tfidf.png` |
 | `check_regression.py --update` | `reports/regression_baseline.json` (사례별 정답 여부 기준선, 규칙 변경과 함께 커밋) |
+
+### CI 자동 검사 (GitHub Actions)
+
+`main`에 push하거나 pull request를 열면 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)이 **Python 3.10과 3.12** 두 환경에서 아래 세 단계를 자동으로 실행합니다. 하나라도 실패하면 PR에 실패(❌)로 표시되므로, 회귀 검사를 깜빡하고 규칙을 합치는 일을 막습니다. 결과는 저장소의 [Actions 탭](https://github.com/bangahee/A4-2/actions)과 README 맨 위의 배지에서 볼 수 있습니다.
+
+| 단계 | 명령 | 실패하는 경우 |
+|---|---|---|
+| 1. 단위 테스트 | `python -m unittest discover tests -v` | 정규식 변형·정규화, 부정어/이중부정/강조어, 중립/혼합 판정, 마스킹 테스트 중 하나라도 실패하거나, 기준선에서 맞던 점검 사례가 깨짐 (`tests/test_regression.py`) |
+| 2. 회귀 검사 | `python check_regression.py` | 점검 문장이 하나라도 깨지거나 NSMC dev 정확도가 기준선보다 떨어짐 (종료 코드 1) |
+| 3. 평가 결과 재현성 | `evaluate_extraction.py`, `evaluate_sentiment.py` 실행 후 `git diff --exit-code reports/…` | 다시 실행한 평가 로그가 커밋된 로그와 다름. 즉 규칙을 바꾸고 리포트와 README의 수치를 갱신하지 않았음 |
+
+NSMC와 KNU 사전은 첫 실행에서 내려받아 캐시합니다. 그래프(PNG)는 운영체제의 한글 폰트에 따라 픽셀이 달라질 수 있어 재현성 비교에서 제외했습니다.
 
 ### 재현성 (Seed)
 
@@ -355,7 +370,8 @@ NSMC test는 최종 보고용이므로 회귀 검사에도 쓰지 않습니다.
 2. 규칙(`patterns.py`, `lexicon.py`, `analyzer.py`)을 수정합니다.
 3. `python -m unittest discover tests` → 기능 테스트와 회귀 테스트(`tests/test_regression.py`)가 통과하는지 확인합니다. 회귀 테스트는 기준선에서 맞던 점검 사례가 지금도 맞는지 검사합니다.
 4. `python check_regression.py` → 새로 깨진 사례가 없고 dev 정확도가 떨어지지 않았는지, 고쳐진 사례가 의도한 것인지 확인합니다. 실패하면 종료 코드 1을 반환합니다.
-5. 결과를 받아들이면 `python check_regression.py --update`로 기준선을 갱신하고, **규칙 변경과 기준선을 같은 커밋에** 넣습니다. 그래야 커밋 기록만으로 "이 규칙이 무엇을 고치고 무엇을 바꿨는지" 추적할 수 있습니다.
+5. 결과를 받아들이면 `python check_regression.py --update`로 기준선을 갱신하고, 평가 스크립트를 다시 실행해 리포트와 README 수치도 갱신합니다. **규칙 변경, 기준선, 리포트를 같은 커밋에** 넣어야 커밋 기록만으로 "이 규칙이 무엇을 고치고 무엇을 바꿨는지" 추적할 수 있습니다.
+6. 브랜치를 push하고 PR을 엽니다. **CI가 3~5단계를 다시 자동으로 실행**하므로, 로컬에서 한 단계를 빠뜨렸거나 기준선·리포트 갱신을 잊었다면 PR이 실패로 표시되고 합칠 수 없습니다.
 
 **실제로 실행한 예** (세 가지 모두 시험 후 되돌렸습니다)
 
@@ -414,6 +430,7 @@ A4-2/
 ├── evaluate_extraction.py     # 정보 추출 정밀도/재현율
 ├── evaluate_sentiment.py      # 감성 분석 정확도/F1, 규칙 적용 전후 비교, 판정 유형 분포, 오분류 저장
 ├── check_regression.py        # 규칙 변경 전후 사례 단위 회귀 검사 (기준선: reports/regression_baseline.json)
+├── .github/workflows/ci.yml   # CI: push/PR마다 테스트, 회귀 검사, 평가 재현성 검사 자동 실행
 ├── bonus_rule_vs_tfidf.py     # [보너스 2] 규칙 vs TF-IDF
 ├── plot_style.py              # 그래프 한글 폰트 설정
 ├── figures/                   # 생성된 그래프
