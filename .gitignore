@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+# NSMC 리뷰와 KNU 감성사전은 첫 실행 시 자동으로 다운로드되므로 커밋하지 않음 (약 6 MB)
+datasets/
